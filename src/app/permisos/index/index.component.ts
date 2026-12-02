@@ -1,18 +1,32 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { Title } from '@angular/platform-browser';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { ESTADOS_PERMISO, TIPOS_PERMISO } from 'src/app/core/services/constantes';
+import {
+  EsquemaFiltrosUrl,
+  EstadoFiltrosUrl,
+  FiltrosUrlService,
+  textoEstado
+} from 'src/app/core/services/filtros-url.service';
 import { MensajesService } from 'src/app/core/services/mensajes.service';
 import { PermisosService } from 'src/app/core/services/permisos.service';
 import { UsuarioService } from 'src/app/core/services/usuario.service';
 import { filtrarListado } from 'src/app/core/utils/filtros';
+
+/** Query params que persisten el estado de este listado en la URL. */
+const ESQUEMA_URL: EsquemaFiltrosUrl = {
+  q: { tipo: 'string' },
+  tipo: { tipo: 'string', opciones: TIPOS_PERMISO.map(t => t.key) },
+  estado: { tipo: 'string', opciones: ESTADOS_PERMISO.map(e => e.key) },
+  venc: { tipo: 'string', opciones: ['30', '60', '90', 'vencido'] }
+};
 
 @Component({
   selector: 'app-index',
   templateUrl: './index.component.html',
   styleUrls: ['./index.component.scss']
 })
-export class IndexComponent implements OnInit {
+export class IndexComponent implements OnInit, OnDestroy {
 
   private unsubscribe?: () => void;
   empresaId = "";
@@ -43,11 +57,19 @@ export class IndexComponent implements OnInit {
     private permisosService: PermisosService,
     private usuarioService: UsuarioService,
     private mensajesService: MensajesService,
-    private router: Router
+    private router: Router,
+    private route: ActivatedRoute,
+    private filtrosUrl: FiltrosUrlService
   ) { }
 
   ngOnInit(): void {
     this.titleService.setTitle("GMA Sistema - Permisos");
+    // Restaura filtros y búsqueda guardados en la URL (refresh / deep-link).
+    const estado = this.filtrosUrl.leer(this.route, ESQUEMA_URL);
+    this.busqueda = (textoEstado(estado, 'q') ?? '').trim();
+    this.filtroTipo = textoEstado(estado, 'tipo');
+    this.filtroEstado = textoEstado(estado, 'estado');
+    this.filtroVencimiento = textoEstado(estado, 'venc');
     this.usuarioService.usuarioActual().subscribe(usuario => {
       this.empresaId = usuario?.['empresaId'];
 
@@ -58,6 +80,7 @@ export class IndexComponent implements OnInit {
             this.permisosTodos = permisos;
             // El snapshot puede dispararse tras borrar/crear: reaplica búsqueda y filtros.
             this.aplicarListado();
+            this.sincronizarUrl();
             this.datosListos = true;
             this.verificarListo();
           }
@@ -77,12 +100,14 @@ export class IndexComponent implements OnInit {
   }
 
   ngOnDestroy() {
+    this.filtrosUrl.cancelar();
     this.unsubscribe?.();
   }
 
   buscar(event: any) {
     this.busqueda = event;
     this.aplicarListado();
+    this.filtrosUrl.escribirBusqueda(this.route, ESQUEMA_URL, this.estadoUrl());
   }
 
   /** Pipeline único: búsqueda de texto + filtros (AND) sobre el listado completo. */
@@ -114,16 +139,19 @@ export class IndexComponent implements OnInit {
   cambiarFiltroTipo(valor: string | null): void {
     this.filtroTipo = valor;
     this.aplicarListado();
+    this.sincronizarUrl();
   }
 
   cambiarFiltroEstado(valor: string | null): void {
     this.filtroEstado = valor;
     this.aplicarListado();
+    this.sincronizarUrl();
   }
 
   cambiarFiltroVencimiento(valor: string | null): void {
     this.filtroVencimiento = valor;
     this.aplicarListado();
+    this.sincronizarUrl();
   }
 
   limpiarFiltros(): void {
@@ -132,6 +160,21 @@ export class IndexComponent implements OnInit {
     this.filtroEstado = null;
     this.filtroVencimiento = null;
     this.aplicarListado();
+    this.sincronizarUrl();
+  }
+
+  /** Estado del listado para serializarlo en los query params de la URL. */
+  private estadoUrl(): EstadoFiltrosUrl {
+    return {
+      q: this.busqueda || null,
+      tipo: this.filtroTipo,
+      estado: this.filtroEstado,
+      venc: this.filtroVencimiento
+    };
+  }
+
+  private sincronizarUrl(): void {
+    this.filtrosUrl.escribir(this.route, ESQUEMA_URL, this.estadoUrl());
   }
 
   get hayFiltrosActivos(): boolean {
