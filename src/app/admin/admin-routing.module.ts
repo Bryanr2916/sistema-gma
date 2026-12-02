@@ -8,6 +8,7 @@ import { AdminPermisosViewComponent } from './permisos/view/view.component';
 import { AdminPermisosEditComponent } from './permisos/edit/edit.component';
 import { TipoGuard } from '../core/guards/tipo.guard';
 import { TIPOS_USUARIO } from '../core/services/constantes';
+import { AdminBackupsComponent } from './backups/backups.component';
 
 const routes: Routes = [
   {
@@ -20,6 +21,7 @@ const routes: Routes = [
   { path: "permisos/crear", component: AdminPermisosCreateComponent },
   { path: "permisos/ver/:id", component: AdminPermisosViewComponent },
   { path: "permisos/editar/:id", component: AdminPermisosEditComponent },
+  { path: "backups", component: AdminBackupsComponent },
   { path: "", redirectTo: "riesgos-ambientales", pathMatch: "full" }
 ];
 

@@ -1,0 +1,125 @@
+
+<div>
+    <!--loading-->
+    <div *ngIf="cargando" class="d-flex justify-content-center">
+        <div class="spinner-border mt-5 text-primary" role="status">
+            <span class="visually-hidden">Loading...</span>
+        </div>
+    </div>
+
+    <div *ngIf="!cargando">
+        <!--Navegacion con breadcrumbs-->
+        <div class="mx-2">
+            <div class="row">
+                <nav class="ms-3 mt-3" aria-label="breadcrumb">
+                    <ol class="breadcrumb gma-breadcrumb">
+                        <li class="breadcrumb-item active">
+                            <i class="g-icon fa-solid fa-database me-1"></i>
+                            Backups
+                        </li>
+                    </ol>
+                </nav>
+            </div>
+            <hr class="gma-hr border border-success border-1 opacity-75">
+        </div>
+
+        <!--Contenido-->
+        <div class="gma-page-center mt-2 mb-2">
+            <div class="content-container">
+
+                <ul class="nav nav-pills mt-4">
+                    <li class="nav-item">
+                        <a class="nav-link active" aria-current="page" (click)="generarBackup()">
+                            <span *ngIf="!generando"><i class="fa-solid fa-plus"></i> Generar backup ahora</span>
+                            <span *ngIf="generando"><span
+                                    class="spinner-border spinner-border-sm me-1"></span>Generando backup...
+                            </span>
+                        </a>
+                    </li>
+                </ul>
+
+                <div class="alert alert-success mt-3" role="alert">
+                    <i class="fa-solid fa-circle-info me-1"></i>
+                    Los backups se generan automáticamente cada domingo a las 3:00 AM y se conservan por 180 días.
+                </div>
+
+                <!--Listado de backups-->
+                <div *ngIf="backups.length > 0" class="table-responsive mb-4 mt-2">
+                    <table class="table table-light table-striped table-hover shadow table-bordered">
+                        <thead>
+                            <tr class="table-success">
+                                <th scope="col">#</th>
+                                <th scope="col">Fecha</th>
+                                <th scope="col">Origen</th>
+                                <th scope="col">Documentos</th>
+                                <th scope="col">Colecciones</th>
+                                <th scope="col">Tamaño</th>
+                                <th scope="col"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <ng-container *ngFor="let backup of backups; index as i">
+                                <tr>
+                                    <th scope="row">{{i + 1}}</th>
+                                    <td>{{backup.fecha | date: 'medium'}}</td>
+                                    <td>
+                                        <span class="badge"
+                                            [ngClass]="backup.origen === 'manual' ? 'bg-primary' : 'bg-success'">
+                                            {{backup.origen === 'manual' ? 'Manual' : 'Automático'}}
+                                        </span>
+                                    </td>
+                                    <td>{{backup.totalDocumentos}}</td>
+                                    <td>{{backup.colecciones.length}}</td>
+                                    <td>{{formatoBytes(totalBytes(backup))}}</td>
+                                    <td>
+                                        <a class="d-inline-flex align-items-center" (click)="alternarArchivos(backup)">
+                                            <i class="me-1 fa-solid"
+                                                [ngClass]="carpetaAbierta === backup.carpeta ? 'fa-chevron-up' : 'fa-download'"></i>
+                                            {{carpetaAbierta === backup.carpeta ? 'Ocultar' : 'Descargar'}}
+                                        </a>
+                                    </td>
+                                </tr>
+                                <tr *ngIf="carpetaAbierta === backup.carpeta">
+                                    <td colspan="7">
+                                        <div class="p-2">
+                                            <a class="d-inline-flex align-items-center me-3 mb-2 fw-bold"
+                                                (click)="descargarTodo(backup)">
+                                                <i class="g-i fa-solid fa-file-zipper me-1"></i>
+                                                Descargar todo (.zip) ({{formatoBytes(totalBytes(backup))}})
+                                                <span *ngIf="zipEnCurso === backup.carpeta"
+                                                    class="spinner-border spinner-border-sm ms-2"></span>
+                                            </a>
+                                            <span class="text-muted small d-block mb-2">
+                                                Incluye todos los archivos .jsonl y el manifiesto.
+                                            </span>
+                                            <a *ngFor="let archivo of backup.archivos"
+                                                class="d-inline-flex align-items-center me-3 mb-2"
+                                                (click)="abrirArchivo(backup, archivo.nombre)">
+                                                <i class="g-i fa-solid fa-paperclip me-1"></i>
+                                                {{archivo.nombre}} ({{formatoBytes(archivo.bytes)}})
+                                            </a>
+                                            <a class="d-inline-flex align-items-center mb-2"
+                                                (click)="descargarManifiesto(backup)">
+                                                <i class="g-i fa-solid fa-file-code me-1"></i>
+                                                manifest.json
+                                            </a>
+                                        </div>
+                                    </td>
+                                </tr>
+                            </ng-container>
+                        </tbody>
+                    </table>
+                </div>
+
+                <div *ngIf="backups.length === 0 && errorCarga" class="my-4">
+                    <h4><i class="y-icon fa-solid fa-triangle-exclamation"></i> No se pudieron cargar los backups</h4>
+                </div>
+
+                <div *ngIf="backups.length === 0 && !errorCarga" class="my-4">
+                    <h4><i class="y-icon fa-solid fa-triangle-exclamation"></i> Aún no hay backups registrados</h4>
+                </div>
+
+            </div>
+        </div>
+    </div>
+</div>

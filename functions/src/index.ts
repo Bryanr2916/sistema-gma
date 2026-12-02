@@ -4,8 +4,11 @@ import { onSchedule } from 'firebase-functions/v2/scheduler';
 import * as logger from "firebase-functions/logger";
 import * as admin from "firebase-admin";
 import { BrevoClient } from "@getbrevo/brevo";
+import { generarBackup, listarBackups, backupProgramado } from "./backup";
 
 admin.initializeApp();
+
+export { generarBackup, listarBackups, backupProgramado };
 const db = admin.firestore();
 const auth = admin.auth();
 const bucket = admin.storage().bucket();

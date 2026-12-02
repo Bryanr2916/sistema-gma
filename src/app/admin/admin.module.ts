@@ -8,6 +8,7 @@ import { AdminPermisosIndexComponent } from './permisos/index/index.component';
 import { AdminPermisosCreateComponent } from './permisos/create/create.component';
 import { AdminPermisosViewComponent } from './permisos/view/view.component';
 import { AdminPermisosEditComponent } from './permisos/edit/edit.component';
+import { AdminBackupsComponent } from './backups/backups.component';
 import { FormsModule, ReactiveFormsModule } from '@angular/forms';
 import { ShareModule } from '../share/share.module';
 
@@ -18,7 +19,8 @@ import { ShareModule } from '../share/share.module';
     AdminPermisosIndexComponent,
     AdminPermisosCreateComponent,
     AdminPermisosViewComponent,
-    AdminPermisosEditComponent
+    AdminPermisosEditComponent,
+    AdminBackupsComponent
   ],
   imports: [
     CommonModule,
