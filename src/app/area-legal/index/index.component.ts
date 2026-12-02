@@ -1,15 +1,26 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { Title } from '@angular/platform-browser';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
+import {
+  EsquemaFiltrosUrl,
+  EstadoFiltrosUrl,
+  FiltrosUrlService,
+  textoEstado
+} from 'src/app/core/services/filtros-url.service';
 import { AreaLegalService } from 'src/app/core/services/area-legal.service';
 import { MensajesService } from 'src/app/core/services/mensajes.service';
+
+/** Query params que persisten el estado de este listado en la URL. */
+const ESQUEMA_URL: EsquemaFiltrosUrl = {
+  q: { tipo: 'string' }
+};
 
 @Component({
   selector: 'app-index',
   templateUrl: './index.component.html',
   styleUrls: ['./index.component.scss']
 })
-export class IndexComponent implements OnInit {
+export class IndexComponent implements OnInit, OnDestroy {
 
   cargando = true;
   busqueda = "";
@@ -19,21 +30,47 @@ export class IndexComponent implements OnInit {
   filaSeleccionada = -1;
 
   constructor(private titleService: Title, private areaLegalService: AreaLegalService,
-    private mensajesService: MensajesService, private router: Router) { }
+    private mensajesService: MensajesService, private router: Router,
+    private route: ActivatedRoute, private filtrosUrl: FiltrosUrlService) { }
 
   ngOnInit(): void {
     this.titleService.setTitle("GMA Sistema - Área legal");
+    // Restaura la búsqueda guardada en la URL (refresh / deep-link).
+    this.busqueda = (textoEstado(this.filtrosUrl.leer(this.route, ESQUEMA_URL), 'q') ?? '').trim();
     this.areaLegalService.obtenerAreas().subscribe(datos => {
       this.areasTodas = datos;
-      this.areasFiltradas = this.areasTodas;
+      this.aplicarListado();
+      this.sincronizarUrl();
       this.cargando = false;
     });
   }
 
+  ngOnDestroy() {
+    this.filtrosUrl.cancelar();
+  }
+
    buscar(event: any) {
-    const busquedaMinuscuala = event.toLowerCase();
-    this.areasFiltradas = this.areasTodas.filter(area => 
+    this.busqueda = event;
+    this.aplicarListado();
+    this.filtrosUrl.escribirBusqueda(this.route, ESQUEMA_URL, this.estadoUrl());
+   }
+
+   /** Pipeline único: búsqueda de texto sobre el listado completo. */
+   private aplicarListado(): void {
+    const busquedaMinuscuala = this.busqueda.toLowerCase();
+    this.areasFiltradas = this.areasTodas.filter(area =>
       area.nombre.toLowerCase().includes(busquedaMinuscuala));
+    // La barra de acciones no debe apuntar a una fila que ya no está.
+    this.filaSeleccionada = -1;
+   }
+
+   /** Estado del listado para serializarlo en los query params de la URL. */
+   private estadoUrl(): EstadoFiltrosUrl {
+    return { q: this.busqueda || null };
+   }
+
+   private sincronizarUrl(): void {
+    this.filtrosUrl.escribir(this.route, ESQUEMA_URL, this.estadoUrl());
    }
 
    seleccionarFila(event: Event, index: number) {

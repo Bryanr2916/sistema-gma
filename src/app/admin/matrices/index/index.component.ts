@@ -1,19 +1,33 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { Title } from '@angular/platform-browser';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { TIPOS_USUARIO } from 'src/app/core/services/constantes';
+import {
+  EsquemaFiltrosUrl,
+  EstadoFiltrosUrl,
+  FiltrosUrlService,
+  textoEstado
+} from 'src/app/core/services/filtros-url.service';
 import { EmpresasService } from 'src/app/core/services/empresas.service';
 import { MatricesService } from 'src/app/core/services/matrices.service';
 import { MensajesService } from 'src/app/core/services/mensajes.service';
 import { UsuarioService } from 'src/app/core/services/usuario.service';
 import { filtrarListado } from 'src/app/core/utils/filtros';
 
+/** Query params que persisten el estado de este listado en la URL. */
+const ESQUEMA_URL: EsquemaFiltrosUrl = {
+  q: { tipo: 'string' },
+  // Dinámico (ids de empresa): se valida contra las opciones cargadas al iniciar.
+  empresa: { tipo: 'string' },
+  articulos: { tipo: 'string', opciones: ['con', 'sin'] }
+};
+
 @Component({
   selector: 'app-index',
   templateUrl: './index.component.html',
   styleUrls: ['./index.component.scss']
 })
-export class IndexComponent implements OnInit {
+export class IndexComponent implements OnInit, OnDestroy {
   tiposUsuario = TIPOS_USUARIO;
   cargando = true;
   busqueda = "";
@@ -41,16 +55,32 @@ export class IndexComponent implements OnInit {
     private matricesService: MatricesService,
     private usuarioService: UsuarioService,
     private mensajesService: MensajesService,
-    private router: Router
+    private router: Router,
+    private route: ActivatedRoute,
+    private filtrosUrl: FiltrosUrlService
   ) { }
 
   ngOnInit(): void {
     this.titleService.setTitle("GMA Sistema - Matrices");
+    // Restaura filtros y búsqueda guardados en la URL (refresh / deep-link).
+    const estado = this.filtrosUrl.leer(this.route, ESQUEMA_URL);
+    this.busqueda = (textoEstado(estado, 'q') ?? '').trim();
+    this.filtroEmpresa = textoEstado(estado, 'empresa');
+    this.filtroArticulos = textoEstado(estado, 'articulos');
     this.empresasService.obtenerEmpresas().subscribe(datos => {
       this.empresas = datos;
       this.opcionesEmpresa = datos.map(e => ({ key: e.id, label: e.nombre }));
+      // La empresa restaurada debe existir: si ya no, se descarta (y se limpia la URL).
+      if (this.filtroEmpresa != null && !this.opcionesEmpresa.some(o => o.key === this.filtroEmpresa)) {
+        this.filtroEmpresa = null;
+        this.sincronizarUrl();
+      }
       this.cargarUsuario();
     });
+  }
+
+  ngOnDestroy() {
+    this.filtrosUrl.cancelar();
   }
 
   async cargarUsuario() {
@@ -73,6 +103,7 @@ export class IndexComponent implements OnInit {
       this.articulosAplicables = (await this.matricesService.obtenerArticulosAplicables()).docs.map((value) => { return {id: value.id, ...value.data() };});
       // El pipeline depende de `articulosAplicables`: se aplica cuando ambas cargas están listas.
       this.aplicarListado();
+      this.sincronizarUrl();
       this.cargando = false;
     });
   }
@@ -95,6 +126,7 @@ export class IndexComponent implements OnInit {
   buscar(event: any) {
     this.busqueda = event;
     this.aplicarListado();
+    this.filtrosUrl.escribirBusqueda(this.route, ESQUEMA_URL, this.estadoUrl());
   }
 
   /** Pipeline único: búsqueda de texto + filtros (AND) sobre el listado completo. */
@@ -117,11 +149,13 @@ export class IndexComponent implements OnInit {
   cambiarFiltroEmpresa(valor: string | null): void {
     this.filtroEmpresa = valor;
     this.aplicarListado();
+    this.sincronizarUrl();
   }
 
   cambiarFiltroArticulos(valor: string | null): void {
     this.filtroArticulos = valor;
     this.aplicarListado();
+    this.sincronizarUrl();
   }
 
   limpiarFiltros(): void {
@@ -129,10 +163,24 @@ export class IndexComponent implements OnInit {
     this.filtroEmpresa = null;
     this.filtroArticulos = null;
     this.aplicarListado();
+    this.sincronizarUrl();
   }
 
   get hayFiltrosActivos(): boolean {
     return !!this.busqueda || this.filtroEmpresa != null || this.filtroArticulos != null;
+  }
+
+  /** Estado del listado para serializarlo en los query params de la URL. */
+  private estadoUrl(): EstadoFiltrosUrl {
+    return {
+      q: this.busqueda || null,
+      empresa: this.filtroEmpresa,
+      articulos: this.filtroArticulos
+    };
+  }
+
+  private sincronizarUrl(): void {
+    this.filtrosUrl.escribir(this.route, ESQUEMA_URL, this.estadoUrl());
   }
 
   seleccionarFila(event: Event, index: number) {

@@ -1,19 +1,35 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { Title } from '@angular/platform-browser';
 import { ActivatedRoute, Router } from '@angular/router';
 import { TIPOS_USUARIO } from 'src/app/core/services/constantes';
+import {
+  EsquemaFiltrosUrl,
+  EstadoFiltrosUrl,
+  FiltrosUrlService,
+  numeroEstado,
+  textoEstado
+} from 'src/app/core/services/filtros-url.service';
 import { EmpresasService } from 'src/app/core/services/empresas.service';
 import { EncriptadorService } from 'src/app/core/services/encriptador.service';
 import { MensajesService } from 'src/app/core/services/mensajes.service';
 import { UsuarioService } from 'src/app/core/services/usuario.service';
 import { filtrarListado } from 'src/app/core/utils/filtros';
 
+/** Query params que persisten el estado de este listado en la URL. */
+const ESQUEMA_URL: EsquemaFiltrosUrl = {
+  q: { tipo: 'string' },
+  tipo: {
+    tipo: 'number',
+    opciones: [TIPOS_USUARIO.admin, TIPOS_USUARIO.editor, TIPOS_USUARIO.lector]
+  }
+};
+
 @Component({
   selector: 'app-usuarios-index',
   templateUrl: './usuarios-index.component.html',
   styleUrls: ['./usuarios-index.component.scss']
 })
-export class UsuariosIndexComponent implements OnInit {
+export class UsuariosIndexComponent implements OnInit, OnDestroy {
 
   cargando = true;
   busqueda = "";
@@ -37,15 +53,23 @@ export class UsuariosIndexComponent implements OnInit {
   constructor(private titleService: Title, private usuarioService: UsuarioService,
     private empresasService:EmpresasService, private mensajesService: MensajesService,
     private route: ActivatedRoute, private encriptadorService: EncriptadorService,
-    private router: Router
+    private router: Router, private filtrosUrl: FiltrosUrlService
   ) { }
 
   ngOnInit(): void {
     this.titleService.setTitle("GMA Sistema - Empresas");
+    // Restaura filtros y búsqueda guardados en la URL (refresh / deep-link).
+    const estado = this.filtrosUrl.leer(this.route, ESQUEMA_URL);
+    this.busqueda = (textoEstado(estado, 'q') ?? '').trim();
+    this.filtroTipo = numeroEstado(estado, 'tipo');
     this.route.params.subscribe( params => {
       this.empresa.id = params["id"];
       this.cargarDatos();
     });
+  }
+
+  ngOnDestroy() {
+    this.filtrosUrl.cancelar();
   }
 
   cargarDatos = async () => {
@@ -63,6 +87,7 @@ export class UsuariosIndexComponent implements OnInit {
     if (reUsuarios) {
       this.usuariosTodos = reUsuarios.docs.map(usDoc => ({...usDoc.data(), id: usDoc.id}));
       this.aplicarListado();
+      this.sincronizarUrl();
       this.cargando = false;
     }
   };
@@ -70,6 +95,7 @@ export class UsuariosIndexComponent implements OnInit {
   buscar(event: any) {
     this.busqueda = event;
     this.aplicarListado();
+    this.filtrosUrl.escribirBusqueda(this.route, ESQUEMA_URL, this.estadoUrl());
   }
 
   /** Pipeline único: búsqueda de texto + filtros (AND) sobre el listado completo. */
@@ -98,16 +124,30 @@ export class UsuariosIndexComponent implements OnInit {
   cambiarFiltroTipo(valor: number | null): void {
     this.filtroTipo = valor;
     this.aplicarListado();
+    this.sincronizarUrl();
   }
 
   limpiarFiltros(): void {
     this.busqueda = '';
     this.filtroTipo = null;
     this.aplicarListado();
+    this.sincronizarUrl();
   }
 
   get hayFiltrosActivos(): boolean {
     return !!this.busqueda || this.filtroTipo != null;
+  }
+
+  /** Estado del listado para serializarlo en los query params de la URL. */
+  private estadoUrl(): EstadoFiltrosUrl {
+    return {
+      q: this.busqueda || null,
+      tipo: this.filtroTipo
+    };
+  }
+
+  private sincronizarUrl(): void {
+    this.filtrosUrl.escribir(this.route, ESQUEMA_URL, this.estadoUrl());
   }
 
   mostrarTipo(tipo: number) {

@@ -1,7 +1,15 @@
-import { Component, OnInit } from '@angular/core';
+import { Component, OnDestroy, OnInit } from '@angular/core';
 import { Title } from '@angular/platform-browser';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { QueryDocumentSnapshot } from '@angular/fire/firestore';
+import {
+  EsquemaFiltrosUrl,
+  EstadoFiltrosUrl,
+  FiltrosUrlService,
+  normalizarPagina,
+  numeroEstado,
+  textoEstado
+} from 'src/app/core/services/filtros-url.service';
 import { EmpresasService } from 'src/app/core/services/empresas.service';
 import { RiesgosService } from 'src/app/core/services/riesgos.service';
 import { MensajesService } from 'src/app/core/services/mensajes.service';
@@ -10,12 +18,18 @@ type ElementoPaginacion =
   | { tipo: 'pagina'; num: number }
   | { tipo: 'ellipsis' };
 
+/** Query params que persisten el estado de este listado en la URL. */
+const ESQUEMA_URL: EsquemaFiltrosUrl = {
+  q: { tipo: 'string' },
+  pagina: { tipo: 'number' }
+};
+
 @Component({
   selector: 'app-admin-riesgos-index',
   templateUrl: './index.component.html',
   styleUrls: ['./index.component.scss']
 })
-export class IndexComponent implements OnInit {
+export class IndexComponent implements OnInit, OnDestroy {
 
   private readonly TAMANO_PAGINA = 20;
 
@@ -27,6 +41,8 @@ export class IndexComponent implements OnInit {
   filaSeleccionada = -1;
 
   paginaActual = 1;
+  /** Página pedida en la URL al abrir el listado (1 = sin página en la URL). */
+  private paginaRestaurada = 1;
   totalRegistros = 0;
   totalPaginas = 0;
 
@@ -42,15 +58,36 @@ export class IndexComponent implements OnInit {
     private riesgosService: RiesgosService,
     private empresasService: EmpresasService,
     private mensajesService: MensajesService,
-    private router: Router
+    private router: Router,
+    private route: ActivatedRoute,
+    private filtrosUrl: FiltrosUrlService
   ) { }
 
   ngOnInit(): void {
     this.titleService.setTitle("GMA Sistema - Riesgos Ambientales");
-    this.inicializarListado(true);
+    // Restaura búsqueda y página guardadas en la URL (refresh / deep-link).
+    const estado = this.filtrosUrl.leer(this.route, ESQUEMA_URL);
+    this.busqueda = (textoEstado(estado, 'q') ?? '').trim();
+    this.paginaRestaurada = normalizarPagina(numeroEstado(estado, 'pagina'));
+    void this.inicializarListado(true);
+  }
+
+  ngOnDestroy() {
+    this.filtrosUrl.cancelar();
   }
 
   private async inicializarListado(esCargaInicial = false): Promise<void> {
+    if (esCargaInicial && this.enModoBusqueda) {
+      // Estado restaurado de la URL con búsqueda: se aplica en cliente.
+      this.cargandoInicial = true;
+      try {
+        await this.aplicarBusqueda(this.paginaRestaurada);
+      } finally {
+        this.cargandoInicial = false;
+        this.sincronizarUrl();
+      }
+      return;
+    }
     if (esCargaInicial) {
       this.cargandoInicial = true;
     } else {
@@ -67,9 +104,14 @@ export class IndexComponent implements OnInit {
     this.totalRegistros = total;
     this.totalPaginas = Math.ceil(total / this.TAMANO_PAGINA);
     this.aplicarPagina(1, primeraPagina.items, primeraPagina.ultimoDoc);
-    
     if (esCargaInicial) {
+      // Restauración de página en modo servidor (ancla desde la página 0).
+      const destino = Math.min(this.paginaRestaurada, this.totalPaginas);
+      if (destino > 1) {
+        await this.irAPagina(destino);
+      }
       this.cargandoInicial = false;
+      this.sincronizarUrl();
     } else {
       this.cargandoListado = false;
     }
@@ -104,48 +146,56 @@ export class IndexComponent implements OnInit {
   }
 
   async irAPagina(n: number): Promise<void> {
-    if (n < 1 || n > this.totalPaginas || n === this.paginaActual) return;
+    const paginaPrevia = this.paginaActual;
+    try {
+      if (n < 1 || n > this.totalPaginas || n === this.paginaActual) return;
 
-    if (this.enModoBusqueda) {
-      this.aplicarPaginaBusqueda(n);
-      return;
-    }
+      if (this.enModoBusqueda) {
+        this.aplicarPaginaBusqueda(n);
+        return;
+      }
 
-    const cacheada = this.itemsPorPagina.get(n);
-    if (cacheada) {
-      this.empresasFiltradas = cacheada;
-      this.paginaActual = n;
-      return;
-    }
-
-    this.cargandoListado = true;
-
-    if (n === this.totalPaginas) {
-      const resultado = await this.empresasService.obtenerUltimaPagina(
-        this.TAMANO_PAGINA, this.totalRegistros, this.totalPaginas
-      );
-      this.aplicarPagina(n, resultado.items, resultado.ultimoDoc);
-    } else if (n === 1) {
-      const resultado = await this.empresasService.obtenerEmpresasPagina(this.TAMANO_PAGINA, null);
-      this.aplicarPagina(1, resultado.items, resultado.ultimoDoc);
-    } else if (n === this.paginaActual + 1) {
-      const cursor = this.ultimoDocPorPagina.get(this.paginaActual) ?? null;
-      const resultado = await this.empresasService.obtenerEmpresasPagina(this.TAMANO_PAGINA, cursor);
-      this.aplicarPagina(n, resultado.items, resultado.ultimoDoc);
-    } else {
-      const ancla = this.paginaAnclaMasCercana(n);
-      const rango = await this.empresasService.obtenerRangoPaginas(
-        ancla.cursor, ancla.pagina, n, this.TAMANO_PAGINA
-      );
-      await this.guardarRangoPaginas(rango);
-      const datos = this.itemsPorPagina.get(n);
-      if (datos) {
-        this.empresasFiltradas = datos;
+      const cacheada = this.itemsPorPagina.get(n);
+      if (cacheada) {
+        this.empresasFiltradas = cacheada;
         this.paginaActual = n;
+        return;
+      }
+
+      this.cargandoListado = true;
+
+      if (n === this.totalPaginas) {
+        const resultado = await this.empresasService.obtenerUltimaPagina(
+          this.TAMANO_PAGINA, this.totalRegistros, this.totalPaginas
+        );
+        this.aplicarPagina(n, resultado.items, resultado.ultimoDoc);
+      } else if (n === 1) {
+        const resultado = await this.empresasService.obtenerEmpresasPagina(this.TAMANO_PAGINA, null);
+        this.aplicarPagina(1, resultado.items, resultado.ultimoDoc);
+      } else if (n === this.paginaActual + 1) {
+        const cursor = this.ultimoDocPorPagina.get(this.paginaActual) ?? null;
+        const resultado = await this.empresasService.obtenerEmpresasPagina(this.TAMANO_PAGINA, cursor);
+        this.aplicarPagina(n, resultado.items, resultado.ultimoDoc);
+      } else {
+        const ancla = this.paginaAnclaMasCercana(n);
+        const rango = await this.empresasService.obtenerRangoPaginas(
+          ancla.cursor, ancla.pagina, n, this.TAMANO_PAGINA
+        );
+        await this.guardarRangoPaginas(rango);
+        const datos = this.itemsPorPagina.get(n);
+        if (datos) {
+          this.empresasFiltradas = datos;
+          this.paginaActual = n;
+        }
+      }
+
+      this.cargandoListado = false;
+    } finally {
+      // La URL debe reflejar la página mostrada (también al restaurar desde ella).
+      if (this.paginaActual !== paginaPrevia) {
+        this.sincronizarUrl();
       }
     }
-
-    this.cargandoListado = false;
   }
 
   paginaAnterior(): void {
@@ -196,27 +246,48 @@ export class IndexComponent implements OnInit {
     this.inicializarListado(false);
   }
 
-  async buscar(event: any): Promise<void> {
+  buscar(event: any): void {
+    this.busqueda = (event ?? '').toString();
     clearTimeout(this.debounceTimer);
+    this.debounceTimer = setTimeout(() => {
+      void this.aplicarBusqueda().then(() => this.sincronizarUrl());
+    }, 300);
+  }
 
-    const termino = (event ?? '').toString().trim().toLowerCase();
+  /**
+   * Aplica la búsqueda en cliente (modo búsqueda) o vuelve al listado en
+   * servidor. `paginaSolicitada` permite restaurar una página concreta
+   * (default: vuelve a la 1).
+   */
+  private async aplicarBusqueda(paginaSolicitada = 1): Promise<void> {
+    const termino = this.busqueda.trim().toLowerCase();
 
     if (termino.length === 0) {
       this.salirModoBusqueda();
       return;
     }
 
-    this.debounceTimer = setTimeout(async () => {
-      if (!this.empresasTodasCache) {
-        this.empresasTodasCache = await this.empresasService.obtenerTodasEmpresasListado();
-      }
-      this.resultadosBusqueda = this.empresasTodasCache.filter(e =>
-        e.nombre?.toLowerCase().includes(termino)
-      );
-      this.totalPaginas = Math.max(1, Math.ceil(this.resultadosBusqueda.length / this.TAMANO_PAGINA));
-      this.paginaActual = 1;
-      this.aplicarPaginaBusqueda(1);
-    }, 300);
+    if (!this.empresasTodasCache) {
+      this.empresasTodasCache = await this.empresasService.obtenerTodasEmpresasListado();
+    }
+    this.resultadosBusqueda = this.empresasTodasCache.filter(e =>
+      e.nombre?.toLowerCase().includes(termino)
+    );
+    this.totalPaginas = Math.max(1, Math.ceil(this.resultadosBusqueda.length / this.TAMANO_PAGINA));
+    const pagina = Math.min(Math.max(paginaSolicitada, 1), this.totalPaginas);
+    this.aplicarPaginaBusqueda(pagina);
+  }
+
+  /** Estado del listado para serializarlo en los query params de la URL. */
+  private estadoUrl(): EstadoFiltrosUrl {
+    return {
+      q: this.busqueda || null,
+      pagina: this.paginaActual > 1 ? this.paginaActual : null
+    };
+  }
+
+  private sincronizarUrl(): void {
+    this.filtrosUrl.escribir(this.route, ESQUEMA_URL, this.estadoUrl());
   }
 
   seleccionarFila(event: Event, index: number) {

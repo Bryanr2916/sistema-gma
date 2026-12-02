@@ -1,11 +1,27 @@
 import { Component, OnInit, OnDestroy } from '@angular/core';
 import { Title } from '@angular/platform-browser';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { ESTADOS_PERMISO, TIPOS_PERMISO } from 'src/app/core/services/constantes';
+import {
+  EsquemaFiltrosUrl,
+  EstadoFiltrosUrl,
+  FiltrosUrlService,
+  textoEstado
+} from 'src/app/core/services/filtros-url.service';
 import { EmpresasService } from 'src/app/core/services/empresas.service';
 import { MensajesService } from 'src/app/core/services/mensajes.service';
 import { PermisosService } from 'src/app/core/services/permisos.service';
 import { filtrarListado } from 'src/app/core/utils/filtros';
+
+/** Query params que persisten el estado de este listado en la URL. */
+const ESQUEMA_URL: EsquemaFiltrosUrl = {
+  q: { tipo: 'string' },
+  tipo: { tipo: 'string', opciones: TIPOS_PERMISO.map(t => t.key) },
+  estado: { tipo: 'string', opciones: ESTADOS_PERMISO.map(e => e.key) },
+  venc: { tipo: 'string', opciones: ['30', '60', '90', 'vencido'] },
+  // Dinámico (ids de empresa): se valida contra las opciones cargadas al iniciar.
+  empresa: { tipo: 'string' }
+};
 
 @Component({
   selector: 'app-admin-permisos-index',
@@ -44,16 +60,30 @@ export class AdminPermisosIndexComponent implements OnInit, OnDestroy {
     private permisosService: PermisosService,
     private empresasService: EmpresasService,
     private mensajesService: MensajesService,
-    private router: Router
+    private router: Router,
+    private route: ActivatedRoute,
+    private filtrosUrl: FiltrosUrlService
   ) { }
 
   ngOnInit(): void {
     this.titleService.setTitle("GMA Sistema - Permisos");
+    // Restaura filtros y búsqueda guardados en la URL (refresh / deep-link).
+    const estado = this.filtrosUrl.leer(this.route, ESQUEMA_URL);
+    this.busqueda = (textoEstado(estado, 'q') ?? '').trim();
+    this.filtroTipo = textoEstado(estado, 'tipo');
+    this.filtroEstado = textoEstado(estado, 'estado');
+    this.filtroVencimiento = textoEstado(estado, 'venc');
+    this.filtroEmpresa = textoEstado(estado, 'empresa');
 
     this.empresasService.obtenerEmpresas().subscribe(empresas => {
       this.empresasMap.clear();
       empresas.forEach(e => this.empresasMap.set(e.id, e.nombre));
       this.opcionesEmpresa = empresas.map(e => ({ key: e.id, label: e.nombre }));
+      // La empresa restaurada debe existir: si ya no, se descarta (y se limpia la URL).
+      if (this.filtroEmpresa != null && !this.opcionesEmpresa.some(o => o.key === this.filtroEmpresa)) {
+        this.filtroEmpresa = null;
+        this.sincronizarUrl();
+      }
 
       this.unsubscribe =
         this.permisosService.obtenerTodosLosPermisos(
@@ -61,6 +91,7 @@ export class AdminPermisosIndexComponent implements OnInit, OnDestroy {
             this.permisosTodos = permisos;
             // El snapshot puede dispararse tras borrar/crear: reaplica búsqueda y filtros.
             this.aplicarListado();
+            this.sincronizarUrl();
             this.cargando = false;
           }
         );
@@ -68,12 +99,14 @@ export class AdminPermisosIndexComponent implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    this.filtrosUrl.cancelar();
     this.unsubscribe?.();
   }
 
   buscar(event: any) {
     this.busqueda = event;
     this.aplicarListado();
+    this.filtrosUrl.escribirBusqueda(this.route, ESQUEMA_URL, this.estadoUrl());
   }
 
   /** Pipeline único: búsqueda de texto + filtros (AND) sobre el listado completo. */
@@ -107,21 +140,25 @@ export class AdminPermisosIndexComponent implements OnInit, OnDestroy {
   cambiarFiltroTipo(valor: string | null): void {
     this.filtroTipo = valor;
     this.aplicarListado();
+    this.sincronizarUrl();
   }
 
   cambiarFiltroEstado(valor: string | null): void {
     this.filtroEstado = valor;
     this.aplicarListado();
+    this.sincronizarUrl();
   }
 
   cambiarFiltroVencimiento(valor: string | null): void {
     this.filtroVencimiento = valor;
     this.aplicarListado();
+    this.sincronizarUrl();
   }
 
   cambiarFiltroEmpresa(valor: string | null): void {
     this.filtroEmpresa = valor;
     this.aplicarListado();
+    this.sincronizarUrl();
   }
 
   limpiarFiltros(): void {
@@ -131,6 +168,22 @@ export class AdminPermisosIndexComponent implements OnInit, OnDestroy {
     this.filtroVencimiento = null;
     this.filtroEmpresa = null;
     this.aplicarListado();
+    this.sincronizarUrl();
+  }
+
+  /** Estado del listado para serializarlo en los query params de la URL. */
+  private estadoUrl(): EstadoFiltrosUrl {
+    return {
+      q: this.busqueda || null,
+      tipo: this.filtroTipo,
+      estado: this.filtroEstado,
+      venc: this.filtroVencimiento,
+      empresa: this.filtroEmpresa
+    };
+  }
+
+  private sincronizarUrl(): void {
+    this.filtrosUrl.escribir(this.route, ESQUEMA_URL, this.estadoUrl());
   }
 
   get hayFiltrosActivos(): boolean {
